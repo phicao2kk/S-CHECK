@@ -1450,10 +1450,10 @@ input[type="number"] {
                             <i class="fa-solid fa-play-circle text-[10px]"></i> TIẾP TỤC
                         </button>
 
-                        <!-- Nút MỞ KHÓA -->
-                        <button onclick="unlockTimeLimit()" 
-                                class="btn-time-unlock col-span-1 py-2.5 rounded-xl text-[8px] font-black uppercase text-white tracking-wider shadow-lg transition-all active:scale-95 flex items-center justify-center gap-1.5">
-                            <i class="fa-solid fa-lock-open text-[10px]"></i> MỞ KHÓA
+                        <!-- Nút KHÓA / MỞ KHÓA (tự đổi theo trạng thái) -->
+                        <button id="btn-lock-toggle" onclick="unlockTimeLimit()" class="btn-time-unlock col-span-1 py-2.5 rounded-xl text-[8px] font-black uppercase text-white tracking-wider shadow-lg transition-all active:scale-95 flex items-center justify-center gap-1.5">
+                            <i id="btn-lock-toggle-icon" class="fa-solid fa-lock-open text-[10px]"></i> 
+                            <span id="btn-lock-toggle-text">MỞ KHÓA</span>
                         </button>
                     </div>
                 </div>
@@ -1752,6 +1752,7 @@ let timeLimit = {
     isRunning: false,       // Đang chạy hay không
     isPaused: false,        // Đã dừng tạm thời (Pause)
     isUnlocked: false,      // Mở khóa vô hạn
+    isLocked: false,        // ← THÊM DÒNG NÀY (đánh dấu khóa cứng)
     timerInterval: null,    // ID của setInterval
     startTime: null,        // Thời điểm bắt đầu (timestamp)
     pausedAt: null,         // Thời điểm dừng (timestamp)
@@ -1961,6 +1962,14 @@ async function submitAttendance(event) {
     
     // ⭐ ĐỊNH NGHĨA fraudTime NGAY TỪ ĐẦU
     const fraudTime = new Date().toLocaleString('vi-VN');
+
+    // ⛔ KIỂM TRA KHÓA CỨNG
+    if (userSession && userSession.timeLimit && userSession.timeLimit.isLocked === true) {
+        showToast("🔒 ĐIỂM DANH ĐÃ BỊ KHÓA BỞI QUẢN TRỊ VIÊN!", "error");
+        if (btn) { btn.disabled = false; btn.innerHTML = 'Xác nhận'; }
+        isProcessing = false;
+        return;
+    }
     
     // === LẤY DỮ LIỆU ===
     const vals = Array.from(document.querySelectorAll('.u-input')).map(i => i.value.trim());
@@ -5241,6 +5250,7 @@ function applyTimeLimit() {
     timeLimit.isRunning = true;
     timeLimit.isPaused = false;
     timeLimit.isUnlocked = false;
+    timeLimit.isLocked   = false;   // ← THÊM DÒNG NÀY
     timeLimit.startTime = Date.now();
     timeLimit.pausedAt = null;
     
@@ -5335,7 +5345,7 @@ function stopTimer() {
 
 // === TIẾP TỤC THỜI GIAN (RESUME) ===
 function resumeTimer() {
-    // Kiểm tra nếu đang ở chế độ mở khóa
+    // Kiểm tra nếu đang ở chế độ mở khóa 
     if (timeLimit.isUnlocked) {
         return showToast("🔓 HỆ THỐNG ĐANG Ở CHẾ ĐỘ MỞ KHÓA! Không cần tiếp tục.", "info");
     }
@@ -5379,38 +5389,42 @@ function resumeTimer() {
 
 // Mở khóa thời gian (vô hạn)
 function unlockTimeLimit() {
+    // ===== ĐANG VÔ HẠN → BẤM ĐỂ KHÓA NGAY (không cho quét) =====
     if (timeLimit.isUnlocked) {
-        // Nếu đang mở khóa, bấm lại để TẮT MỞ KHÓA -> quay về chế độ bình thường
-        timeLimit.isUnlocked = false;
-        // Nếu còn thời gian, tiếp tục chạy
-        if (timeLimit.remainingSeconds > 0) {
-            if (!timeLimit.timerInterval) {
-                startTimer();
-            }
-            timeLimit.isRunning = true;
-            timeLimit.isPaused = false;
+        if (timeLimit.timerInterval) {
+            clearInterval(timeLimit.timerInterval);
+            timeLimit.timerInterval = null;
         }
+        
+        timeLimit.isUnlocked = false;
+        timeLimit.isRunning  = false;
+        timeLimit.isPaused   = false;
+        timeLimit.isLocked   = true;   // ← Cờ khóa cứng
+        timeLimit.remainingSeconds = 0;
+        timeLimit.totalSeconds     = 0;
+        timeLimit.startTime  = null;
+        timeLimit.pausedAt   = null;
+        
         saveTimeStateToFirebase();
         updateTimeUI();
-        showToast("🔒 ĐÃ TẮT CHẾ ĐỘ MỞ KHÓA", "info");
+        showToast("🔒 ĐÃ KHÓA ĐIỂM DANH! Không thể quét mã.", "error");
         return;
     }
     
-    // Mở khóa - vô hạn thời gian
+    // ===== ĐANG BỊ KHÓA / HẾT GIỜ → BẤM ĐỂ MỞ KHÓA VÔ HẠN =====
     if (timeLimit.timerInterval) {
         clearInterval(timeLimit.timerInterval);
         timeLimit.timerInterval = null;
     }
     
     timeLimit.isUnlocked = true;
-    timeLimit.isRunning = false;
-    timeLimit.isPaused = false;
+    timeLimit.isRunning  = false;
+    timeLimit.isPaused   = false;
+    timeLimit.isLocked   = false;
     timeLimit.remainingSeconds = 0;
-    timeLimit.totalSeconds = 0;
+    timeLimit.totalSeconds     = 0;
     
-    // Lưu lên Firebase
     saveTimeStateToFirebase();
-    
     updateTimeUI();
     showToast("🔓 ĐÃ MỞ KHÓA VÔ HẠN THỜI GIAN", "success");
 }
@@ -5488,6 +5502,7 @@ function saveTimeStateToFirebase() {
         isRunning: timeLimit.isRunning,
         isPaused: timeLimit.isPaused,
         isUnlocked: timeLimit.isUnlocked,
+        isLocked: timeLimit.isLocked,      // ← THÊM DÒNG NÀY
         startTime: timeLimit.startTime,
         pausedAt: timeLimit.pausedAt,
         updatedAt: Date.now()
@@ -5508,17 +5523,51 @@ function updateTimeUI() {
     const progressFill = document.getElementById('time-progress-fill');
     
     if (!display) return;
+
+    // === CẬP NHẬT NÚT KHÓA / MỞ KHÓA ===
+    const lockBtn  = document.getElementById('btn-lock-toggle');
+    const lockText = document.getElementById('btn-lock-toggle-text');
+    const lockIcon = document.getElementById('btn-lock-toggle-icon');
+    if (lockBtn && lockText && lockIcon) {
+        if (timeLimit.isUnlocked) {
+            // VÔ HẠN → hiện nút KHÓA (đỏ)
+            lockBtn.className = 'btn-time-stop col-span-1 py-2.5 rounded-xl text-[8px] font-black uppercase text-white tracking-wider shadow-lg transition-all active:scale-95 flex items-center justify-center gap-1.5';
+            lockText.innerText = 'KHÓA';
+            lockIcon.className = 'fa-solid fa-lock text-[10px]';
+        } else {
+            // ĐANG KHÓA / ĐANG ĐẾM / HẾT GIỜ → hiện nút MỞ KHÓA (xanh)
+            lockBtn.className = 'btn-time-unlock col-span-1 py-2.5 rounded-xl text-[8px] font-black uppercase text-white tracking-wider shadow-lg transition-all active:scale-95 flex items-center justify-center gap-1.5';
+            lockText.innerText = 'MỞ KHÓA';
+            lockIcon.className = 'fa-solid fa-lock-open text-[10px]';
+        }
+    }
     
-    // === KIỂM TRA VÔ HẠN TRƯỚC ===
+    // === TRẠNG THÁI KHÓA CỨNG (ưu tiên cao nhất) ===
+    if (timeLimit.isLocked) {
+        display.innerText = '--:--';
+        display.className = 'text-2xl lg:text-3xl font-black tracking-wider text-red-500';
+        label.innerText = 'ĐÃ KHÓA ĐIỂM DANH';
+        label.className = 'text-[7px] text-red-400 uppercase font-bold tracking-[2px] time-expired';
+        badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30';
+        badge.innerHTML = '<i class="fa-solid fa-lock mr-1"></i> ĐÃ KHÓA';
+        icon.className = 'time-status-icon text-red-500 text-xl';
+        icon.innerHTML = '<i class="fa-solid fa-lock"></i>';
+        remainingText.innerText = 'KHÓA';
+        remainingText.className = 'text-[10px] font-black text-red-500';
+        progressFill.style.width = '0%';
+        progressFill.style.background = 'linear-gradient(90deg, #ef4444, #dc2626)';
+        return;
+    }
+    
+    // === VÔ HẠN ===
     if (timeLimit.isUnlocked) {
-        // ✅ DÙNG TAILWINDCSS - KHÔNG CẦN CSS TÙY CHỈNH
         display.innerText = '∞';
         display.className = 'text-2xl lg:text-3xl font-black tracking-wider text-emerald-400';
         label.innerText = 'VÔ HẠN - KHÔNG GIỚI HẠN';
         label.className = 'text-[7px] text-emerald-400 uppercase font-bold tracking-[2px]';
         badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
         badge.innerHTML = '<i class="fa-solid fa-infinity mr-1"></i> VÔ HẠN';
-        icon.className = 'time-status-icon text-emerald-400 text-xl';  // <--- KHÁC Ở ĐÂY
+        icon.className = 'time-status-icon text-emerald-400 text-xl';
         icon.innerHTML = '<i class="fa-solid fa-infinity"></i>';
         remainingText.innerText = '∞';
         remainingText.className = 'text-[10px] font-black text-emerald-400';
@@ -5527,7 +5576,7 @@ function updateTimeUI() {
         return;
     }
     
-    // === CÁC TRẠNG THÁI KHÁC ===
+    // === CÁC TRẠNG THÁI CÒN LẠI (đếm ngược / pause / hết giờ / chưa kích hoạt) ===
     let timeStr = formatTime(timeLimit.remainingSeconds);
     display.innerText = timeStr;
     display.className = 'text-2xl lg:text-3xl font-black time-display-number tracking-wider';
@@ -5537,7 +5586,7 @@ function updateTimeUI() {
         label.className = 'text-[7px] text-yellow-400 uppercase font-bold tracking-[2px]';
         badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-yellow-500/20 text-yellow-400 border border-yellow-500/30';
         badge.innerHTML = '<i class="fa-regular fa-pause-circle mr-1"></i> ĐÃ DỪNG';
-        icon.className = 'time-status-icon text-yellow-400 text-xl';  // <--- KHÁC Ở ĐÂY
+        icon.className = 'time-status-icon text-yellow-400 text-xl';
         icon.innerHTML = '<i class="fa-regular fa-pause-circle"></i>';
         remainingText.innerText = timeStr;
         remainingText.className = 'text-[10px] font-black text-yellow-400';
@@ -5546,7 +5595,7 @@ function updateTimeUI() {
         label.className = 'text-[7px] text-amber-400 uppercase font-bold tracking-[2px]';
         badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-400 border border-amber-500/30';
         badge.innerHTML = '<i class="fa-regular fa-circle-check mr-1"></i> ĐANG CHẠY';
-        icon.className = 'time-status-icon text-amber-400 text-xl';  // <--- KHÁC Ở ĐÂY
+        icon.className = 'time-status-icon text-amber-400 text-xl';
         icon.innerHTML = '<i class="fa-regular fa-clock"></i>';
         remainingText.innerText = timeStr;
         remainingText.className = 'text-[10px] font-black text-amber-400';
@@ -5562,12 +5611,12 @@ function updateTimeUI() {
                 progressFill.style.background = 'linear-gradient(90deg, #fbbf24, #f59e0b)';
             }
         }
-    } else if (timeLimit.remainingSeconds <= 0 && !timeLimit.isUnlocked) {
+    } else if (timeLimit.remainingSeconds <= 0 && timeLimit.totalSeconds > 0) {
         label.innerText = 'ĐÃ HẾT GIỜ';
         label.className = 'text-[7px] text-red-400 uppercase font-bold tracking-[2px] time-expired';
         badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-red-500/20 text-red-400 border border-red-500/30';
         badge.innerHTML = '<i class="fa-regular fa-circle-xmark mr-1"></i> HẾT GIỜ';
-        icon.className = 'time-status-icon text-red-400 text-xl';  // <--- KHÁC Ở ĐÂY
+        icon.className = 'time-status-icon text-red-400 text-xl';
         icon.innerHTML = '<i class="fa-regular fa-circle-xmark"></i>';
         remainingText.innerText = '00:00';
         remainingText.className = 'text-[10px] font-black text-red-400';
@@ -5578,7 +5627,7 @@ function updateTimeUI() {
         label.className = 'text-[7px] text-slate-500 uppercase font-bold tracking-[2px]';
         badge.className = 'px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-wider bg-slate-800/50 text-slate-500 border border-white/5';
         badge.innerHTML = '<i class="fa-regular fa-circle mr-1"></i> TẮT';
-        icon.className = 'time-status-icon text-slate-500 text-xl';  // <--- KHÁC Ở ĐÂY
+        icon.className = 'time-status-icon text-slate-500 text-xl';
         icon.innerHTML = '<i class="fa-regular fa-clock"></i>';
         remainingText.innerText = '--:--';
         remainingText.className = 'text-[10px] font-black text-slate-500';
@@ -5637,6 +5686,7 @@ function restoreTimeStateFromFirebase(code) {
             timeLimit.isRunning = state.isRunning || false;
             timeLimit.isPaused = state.isPaused || false;
             timeLimit.isUnlocked = state.isUnlocked || false;
+            timeLimit.isLocked   = state.isLocked   || false;   // ← THÊM DÒNG NÀY
             timeLimit.startTime = state.startTime || null;
             timeLimit.pausedAt = state.pausedAt || null;
             
