@@ -3084,7 +3084,14 @@ function renderHistoryItems(items) {
                     </div>
                 </div>
 
-                <div class="grid grid-cols-4 gap-1.5 lg:gap-2">
+                <div class="grid grid-cols-5 gap-1.5 lg:gap-2">
+                    <!-- 🟣 NÚT ĐỔI MỨC ĐỘ QUAN TRỌNG -->
+                    <button onclick="openChangeImportanceModal('${item.code}', '${importance}', '${item.title.replace(/'/g, "\\'")}')" 
+                            class="flex flex-col items-center justify-center gap-1 py-2.5 bg-purple-500/10 text-purple-400 rounded-xl border border-purple-500/20 active:scale-95 transition-all hover:bg-purple-500/20">
+                        <i class="fa-solid fa-pen-to-square text-xs"></i>
+                        <span class="text-[8px] font-black uppercase">Mức độ quan trọng</span>
+                    </button>
+
                     <button onclick="exportSpecificSession('${item.code}')" 
                             class="flex flex-col items-center justify-center gap-1 py-2.5 bg-emerald-500/10 text-emerald-500 rounded-xl border border-emerald-500/20 active:scale-95 transition-all">
                         <i class="fa-solid fa-file-excel text-xs"></i>
@@ -6934,6 +6941,105 @@ window.resetEventForm = function() {
     resetTimeLimitState();
     updateTimeUI();
 };
+
+// ===== 🟣 CHỨC NĂNG ĐỔI MỨC ĐỘ QUAN TRỌNG =====
+let changeImportanceCode = null;
+let changeImportanceSelected = 'normal';
+
+function openChangeImportanceModal(code, currentImportance, title) {
+    changeImportanceCode = code;
+    changeImportanceSelected = currentImportance || 'normal';
+    
+    // Hiển thị tên sự kiện
+    const nameEl = document.getElementById('change-importance-event-name');
+    if (nameEl) nameEl.innerText = title || '';
+    
+    // Highlight option hiện tại
+    selectChangeImportance(changeImportanceSelected);
+    
+    const modal = document.getElementById('change-importance-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function closeChangeImportanceModal() {
+    const modal = document.getElementById('change-importance-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    changeImportanceCode = null;
+}
+
+function selectChangeImportance(level) {
+    changeImportanceSelected = level;
+    
+    const normalOpt    = document.getElementById('change-option-normal');
+    const importantOpt = document.getElementById('change-option-important');
+    
+    // Reset
+    normalOpt.classList.remove('selected-normal');
+    importantOpt.classList.remove('selected-important');
+    
+    // Highlight option được chọn
+    if (level === 'normal') {
+        normalOpt.classList.add('selected-normal');
+    } else {
+        importantOpt.classList.add('selected-important');
+    }
+}
+
+async function confirmChangeImportance() {
+    if (!changeImportanceCode) return;
+    
+    const btn = document.getElementById('btn-confirm-change-importance');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner animate-spin mr-2"></i> ĐANG CẬP NHẬT...';
+    
+    try {
+        // 🟡 Tính lại thời gian hết hạn theo mức độ mới
+        const info = getAutoDeleteInfo(changeImportanceSelected);
+        const newExpiry = Date.now() + (info.days * 24 * 60 * 60 * 1000);
+        
+        // 🟡 Cập nhật lên Firebase
+        await rdb.ref('dynamic_attendance/sessions/' + changeImportanceCode).update({
+            importance: changeImportanceSelected,
+            autoDeleteDays: info.days,
+            expiryTime: newExpiry
+        });
+        
+        // 🟡 Nếu sự kiện này đang là currentSession thì cập nhật luôn biến local
+        if (currentSession && currentSession.code === changeImportanceCode) {
+            currentSession.importance    = changeImportanceSelected;
+            currentSession.autoDeleteDays = info.days;
+            currentSession.expiryTime    = newExpiry;
+        }
+        
+        const label = changeImportanceSelected === 'important' ? 'RẤT QUAN TRỌNG' : 'THƯỜNG';
+        showToast(`✅ Đã đổi sang mức "${label}" (${info.text})`, "success");
+        
+        closeChangeImportanceModal();
+        
+        // 🔄 Refresh danh sách lịch sử
+        setTimeout(() => {
+            if (typeof showHistory === 'function') showHistory();
+        }, 300);
+        
+    } catch (e) {
+        console.error("Lỗi đổi mức độ:", e);
+        showToast("❌ Lỗi cập nhật: " + e.message, "error");
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-regular fa-check-circle mr-2"></i> XÁC NHẬN THAY ĐỔI';
+    }
+}
+
+// Đóng modal khi bấm ESC hoặc click ra ngoài
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const m = document.getElementById('change-importance-modal');
+        if (m && !m.classList.contains('hidden')) closeChangeImportanceModal();
+    }
+});
+
 </script>
 
 <!-- 🟡 THÊM MỚI: MODAL CHỌN MỨC ĐỘ QUAN TRỌNG (HIỆN SAU KHI KÍCH HOẠT) -->
@@ -7036,6 +7142,55 @@ window.resetEventForm = function() {
         <button onclick="closeImportanceResultModal()" 
                 class="mt-5 lg:mt-6 w-full py-3.5 lg:py-4 bg-gradient-to-r from-amber-500 to-orange-500 rounded-2xl text-white font-black uppercase text-xs lg:text-sm tracking-wider hover:shadow-lg hover:shadow-amber-500/30 transition-all active:scale-95">
             <i class="fa-regular fa-check-circle mr-2 text-sm lg:text-base"></i> ĐÃ HIỂU
+        </button>
+    </div>
+</div>
+
+<!-- 🟣 MODAL ĐỔI MỨC ĐỘ QUAN TRỌNG (TRONG LỊCH SỬ) -->
+<div id="change-importance-modal" class="fixed inset-0 z-[13002] hidden items-center justify-center bg-black/95 backdrop-blur-2xl p-4">
+    <div class="importance-select-modal glass p-6 lg:p-8 rounded-[32px] max-w-xl w-full border border-white/10 animate-in zoom-in duration-500">
+        
+        <div class="text-center mb-6">
+            <div class="w-16 h-16 bg-purple-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                <i class="fa-solid fa-pen-to-square text-2xl text-purple-400"></i>
+            </div>
+            <h3 class="text-xl font-black uppercase italic text-white tracking-tight">
+                ĐỔI MỨC ĐỘ <span class="text-purple-400">QUAN TRỌNG</span>
+            </h3>
+            <p id="change-importance-event-name" class="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1 truncate"></p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 lg:gap-4 mb-6">
+            <div id="change-option-normal" 
+                 onclick="selectChangeImportance('normal')"
+                 class="importance-option p-5 lg:p-6 rounded-2xl text-center cursor-pointer border-2 border-white/5">
+                <div class="w-12 h-12 lg:w-14 lg:h-14 bg-blue-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                    <i class="fa-regular fa-clock text-xl lg:text-2xl text-blue-400"></i>
+                </div>
+                <h4 class="text-base lg:text-lg font-black uppercase text-blue-400 tracking-wider">THƯỜNG</h4>
+                <p class="text-xs lg:text-sm font-bold text-slate-300 uppercase mt-1">30 ngày tự xóa</p>
+            </div>
+
+            <div id="change-option-important" 
+                 onclick="selectChangeImportance('important')"
+                 class="importance-option p-5 lg:p-6 rounded-2xl text-center cursor-pointer border-2 border-white/5">
+                <div class="w-12 h-12 lg:w-14 lg:h-14 bg-amber-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                    <i class="fa-solid fa-star text-xl lg:text-2xl text-amber-400"></i>
+                </div>
+                <h4 class="text-base lg:text-lg font-black uppercase text-amber-400 tracking-wider">RẤT QUAN TRỌNG</h4>
+                <p class="text-xs lg:text-sm font-bold text-slate-300 uppercase mt-1">365 ngày tự xóa</p>
+            </div>
+        </div>
+
+        <button onclick="confirmChangeImportance()" 
+                id="btn-confirm-change-importance"
+                class="w-full py-3.5 lg:py-4 bg-gradient-to-r from-purple-500 to-indigo-500 rounded-2xl text-white font-black uppercase text-xs lg:text-sm tracking-wider hover:shadow-lg hover:shadow-purple-500/30 transition-all active:scale-95">
+            <i class="fa-regular fa-check-circle mr-2"></i> XÁC NHẬN THAY ĐỔI
+        </button>
+        
+        <button onclick="closeChangeImportanceModal()" 
+                class="w-full mt-3 py-2.5 text-[10px] lg:text-xs font-black text-slate-500 hover:text-white uppercase tracking-widest transition-colors">
+            Hủy bỏ
         </button>
     </div>
 </div>
