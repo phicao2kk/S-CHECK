@@ -5973,6 +5973,7 @@ async function autoCleanupSession(code, importance) {
 
 // Kiểm tra và xóa session hết hạn
 async function checkAndCleanExpiredSessions() {
+    if (!auth.currentUser) return;
     try {
         const now = Date.now();
         const snap = await rdb.ref('dynamic_attendance/sessions')
@@ -5985,11 +5986,16 @@ async function checkAndCleanExpiredSessions() {
             const updates = {};
             for (const code in expiredSessions) {
                 const session = expiredSessions[code];
-                if (session.expiryTime && session.expiryTime <= now) {
+                if (
+                    session.expiryTime &&
+                    session.expiryTime <= now &&
+                    session.ownerId === auth.currentUser.uid
+                ) {
                     console.log(`🗑️ Tự động xóa session: ${code}`);
                     updates[`dynamic_attendance/logs/${code}`] = null;
                     updates[`dynamic_attendance/sessions/${code}`] = null;
                     updates[`fraud/${code}`] = null;
+                    updates[`dynamic_attendance/users/${auth.currentUser.uid}/my_sessions/${code}`] = null;
                 }
             }
             if (Object.keys(updates).length > 0) {
